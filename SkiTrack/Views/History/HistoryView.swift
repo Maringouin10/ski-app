@@ -3,7 +3,7 @@ import SwiftUI
 
 struct HistoryView: View {
     @Environment(\.modelContext) private var context
-    @Query(sort: \SkiSession.startDate, order: .reverse) private var sessions: [SkiSession]
+    @Query(SkiSession.summaries()) private var sessions: [SkiSession]
     @AppStorage("healthImportEnabled") private var healthImportEnabled = false
 
     @State private var isImporting = false

@@ -77,9 +77,19 @@ public struct Piste: Identifiable, Hashable, Sendable {
     public let difficulty: Difficulty
     public let isClosed: Bool
     public let path: [Coordinate]
+    /// Longueur en mètres (calculée une fois).
+    public let length: Double
 
-    /// Longueur en mètres.
-    public var length: Double { Geo.length(of: path) }
+    public init(id: Int, name: String?, ref: String?, difficulty: Difficulty, isClosed: Bool, path: [Coordinate]) {
+        self.id = id
+        self.name = name
+        self.ref = ref
+        self.difficulty = difficulty
+        self.isClosed = isClosed
+        self.path = path
+        self.length = Geo.length(of: path)
+    }
+
     public var level: Level { difficulty.level }
     public var midpoint: Coordinate { path[path.count / 2] }
 }
@@ -89,9 +99,17 @@ public struct Lift: Identifiable, Hashable, Sendable {
     public let name: String?
     public let kind: String
     public let path: [Coordinate]
+    public let length: Double
 
-    public var length: Double { Geo.length(of: path) }
-    public var midpoint: Coordinate { path[path.count / 2] }
+    public init(id: Int, name: String?, kind: String, path: [Coordinate]) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.path = path
+        self.length = Geo.length(of: path)
+    }
+
+    public var midpoint: Coordinate { path.isEmpty ? Coordinate(latitude: 0, longitude: 0) : path[path.count / 2] }
 
     public var kindLabel: String {
         switch kind {
@@ -130,13 +148,22 @@ public struct PisteGroup: Identifiable, Hashable, Sendable {
     public let level: Level
     public let isClosed: Bool
     public let pistes: [Piste]
-
-    public var length: Double { pistes.reduce(0) { $0 + $1.length } }
+    public let length: Double
     /// Le plus long segment, sur lequel on pose l'étiquette.
-    public var labelPiste: Piste { pistes.max { $0.length < $1.length } ?? pistes[0] }
+    public let labelPiste: Piste
+
+    public init(id: String, name: String, level: Level, isClosed: Bool, pistes: [Piste]) {
+        self.id = id
+        self.name = name
+        self.level = level
+        self.isClosed = isClosed
+        self.pistes = pistes
+        self.length = pistes.reduce(0) { $0 + $1.length }
+        self.labelPiste = pistes.max { $0.length < $1.length } ?? pistes[0]
+    }
 }
 
-public struct ResortMap: Identifiable, Hashable, Sendable {
+public struct ResortMap: Identifiable, Sendable {
     public let id: String
     public let name: String
     public let region: String
@@ -147,11 +174,32 @@ public struct ResortMap: Identifiable, Hashable, Sendable {
     public let pistes: [Piste]
     public let lifts: [Lift]
     /// Courbes de niveau, pour le mode relief de la carte.
-    public var contours: [ContourLine] = []
+    public let contours: [ContourLine]
     /// Ombrage du relief, pour le mode relief de la carte.
-    public var shading: [ShadingZone] = []
+    public let shading: [ShadingZone]
 
-    public var pisteGroups: [PisteGroup] {
+    /// Pistes regroupées par nom (calculé une fois : la carte le lit à chaque affichage).
+    public let pisteGroups: [PisteGroup]
+    /// Pistes ouvertes et damées : sans les hors-piste ni les pistes fermées.
+    public let totalPisteLength: Double
+    public let openPisteCount: Int
+
+    public init(
+        id: String, name: String, region: String, center: Coordinate, cameraDistance: Double,
+        attribution: String, pistes: [Piste], lifts: [Lift],
+        contours: [ContourLine] = [], shading: [ShadingZone] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.region = region
+        self.center = center
+        self.cameraDistance = cameraDistance
+        self.attribution = attribution
+        self.pistes = pistes
+        self.lifts = lifts
+        self.contours = contours
+        self.shading = shading
+
         var order: [String] = []
         var buckets: [String: [Piste]] = [:]
         for piste in pistes {
@@ -159,7 +207,7 @@ public struct ResortMap: Identifiable, Hashable, Sendable {
             if buckets[key] == nil { order.append(key) }
             buckets[key, default: []].append(piste)
         }
-        return order.map { key in
+        let groups = order.map { key -> PisteGroup in
             let group = buckets[key]!
             return PisteGroup(
                 id: key,
@@ -169,15 +217,17 @@ public struct ResortMap: Identifiable, Hashable, Sendable {
                 pistes: group
             )
         }
+        self.pisteGroups = groups
+        self.totalPisteLength = pistes.filter { !$0.isClosed && $0.level != .freeride }.reduce(0) { $0 + $1.length }
+        self.openPisteCount = groups.filter { !$0.isClosed && $0.level != .freeride }.count
     }
 
-    /// Pistes ouvertes et damées : sans les hors-piste ni les pistes fermées.
-    private var openPistes: [Piste] { pistes.filter { !$0.isClosed && $0.level != .freeride } }
-
-    public var totalPisteLength: Double { openPistes.reduce(0) { $0 + $1.length } }
-
-    public var openPisteCount: Int {
-        pisteGroups.filter { !$0.isClosed && $0.level != .freeride }.count
+    /// Même station avec son relief.
+    func withTerrain(contours: [ContourLine], shading: [ShadingZone]) -> ResortMap {
+        ResortMap(
+            id: id, name: name, region: region, center: center, cameraDistance: cameraDistance,
+            attribution: attribution, pistes: pistes, lifts: lifts, contours: contours, shading: shading
+        )
     }
 }
 
@@ -206,17 +256,6 @@ private struct ResortFile: Decodable {
         let p: [[Double]]
     }
 
-    struct ContourFile: Decodable {
-        let e: Int
-        let major: Bool
-        let p: [[Double]]
-    }
-
-    struct ShadingFile: Decodable {
-        let s: Int
-        let r: [[[Double]]]
-    }
-
     let id: String
     let name: String
     let region: String
@@ -225,8 +264,6 @@ private struct ResortFile: Decodable {
     let attribution: String
     let pistes: [PisteFile]
     let lifts: [LiftFile]
-    let contours: [ContourFile]?
-    let shading: [ShadingFile]?
 
     var resort: ResortMap {
         ResortMap(
@@ -242,26 +279,57 @@ private struct ResortFile: Decodable {
             },
             lifts: lifts.filter { $0.p.count >= 2 }.map {
                 Lift(id: $0.id, name: $0.name, kind: $0.kind, path: $0.p.map(Coordinate.init(pair:)))
-            },
-            contours: (contours ?? []).filter { $0.p.count >= 2 }.map {
-                ContourLine(elevation: $0.e, isMajor: $0.major, path: $0.p.map(Coordinate.init(pair:)))
-            },
-            shading: (shading ?? []).map {
-                ShadingZone(level: $0.s, rings: $0.r.map { $0.map(Coordinate.init(pair:)) })
             }
         )
     }
 }
 
-public enum ResortCatalog {
-    /// Stations disponibles (pour l'instant : Bromont).
-    public static let all: [ResortMap] = ["bromont"].compactMap(load)
+/// Relief d'une station (fichier séparé, plus lourd : on ne le charge que pour la carte).
+private struct TerrainFile: Decodable {
+    struct ContourFile: Decodable {
+        let e: Int
+        let major: Bool
+        let p: [[Double]]
+    }
 
-    public static func load(_ id: String) -> ResortMap? {
+    struct ShadingFile: Decodable {
+        let s: Int
+        let r: [[[Double]]]
+    }
+
+    let contours: [ContourFile]
+    let shading: [ShadingFile]
+}
+
+public enum ResortCatalog {
+    private static let ids = ["bromont"]
+
+    /// Stations sans leur relief : se charge en quelques millisecondes.
+    /// Suffit pour reconnaître les pistes d'une séance.
+    public static let withoutTerrain: [ResortMap] = ids.compactMap { load($0, includeTerrain: false) }
+
+    /// Stations avec relief (courbes de niveau, ombrage) : pour la carte.
+    /// À appeler hors du thread principal la première fois.
+    public static let all: [ResortMap] = ids.compactMap { load($0, includeTerrain: true) }
+
+    public static func load(_ id: String, includeTerrain: Bool = true) -> ResortMap? {
         guard let url = Bundle.module.url(forResource: id, withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let file = try? JSONDecoder().decode(ResortFile.self, from: data)
         else { return nil }
-        return file.resort
+        let resort = file.resort
+        guard includeTerrain,
+              let terrainURL = Bundle.module.url(forResource: "\(id)-terrain", withExtension: "json"),
+              let terrainData = try? Data(contentsOf: terrainURL),
+              let terrain = try? JSONDecoder().decode(TerrainFile.self, from: terrainData)
+        else { return resort }
+        return resort.withTerrain(
+            contours: terrain.contours.filter { $0.p.count >= 2 }.map {
+                ContourLine(elevation: $0.e, isMajor: $0.major, path: $0.p.map(Coordinate.init(pair:)))
+            },
+            shading: terrain.shading.map {
+                ShadingZone(level: $0.s, rings: $0.r.map { $0.map(Coordinate.init(pair:)) })
+            }
+        )
     }
 }

@@ -21,7 +21,7 @@ enum SessionStore {
         let range = first.timestamp...last.timestamp
 
         // La séance Watch a déjà été importée : on la complète.
-        let sessions = (try? context.fetch(FetchDescriptor<SkiSession>())) ?? []
+        let sessions = (try? context.fetch(SkiSession.summaries())) ?? []
         if let watchSession = sessions.first(where: {
             $0.source == .watch && TrackMerger.isSameOuting($0.dateRange, range)
         }) {
@@ -69,7 +69,7 @@ enum SessionStore {
         let since = Calendar.current.date(byAdding: .month, value: -monthsBack, to: .now) ?? .distantPast
         let workouts = try await health.skiWorkouts(since: since)
 
-        var sessions = try context.fetch(FetchDescriptor<SkiSession>())
+        var sessions = try context.fetch(SkiSession.summaries())
         let known = Set(sessions.compactMap(\.watchWorkoutID) + sessions.compactMap(\.exportedWorkoutID))
         var result = ImportResult()
 

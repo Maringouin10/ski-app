@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ajoute le relief d'une station (courbes de niveau + ombrage) à son fichier JSON.
+"""Crée le relief d'une station (courbes de niveau + ombrage) : <station>-terrain.json.
 
 Source : modèle numérique de terrain LiDAR de Ressources naturelles Canada
 (HRDEM, 1 m, « sol nu » sans arbres ni bâtiments), lu directement par fenêtre
@@ -39,10 +39,10 @@ MAJOR_EVERY = 5           # une maîtresse tous les 50 m
 CONTOUR_TOLERANCE = 1.5   # m, simplification des courbes
 MIN_CONTOUR_LENGTH = 40   # m, on ignore les mini-boucles
 VERTICAL_EXAGGERATION = 2.0
-SHADING_THRESHOLDS = [0.80, 0.68, 0.55, 0.42]   # plus c'est bas, plus c'est sombre
-SHADING_SMOOTHING = 3.0
-SHADING_TOLERANCE = 3.0   # m
-MIN_SHADING_AREA = 300    # m², on ignore les taches plus petites
+SHADING_THRESHOLDS = [0.78, 0.62, 0.46]   # plus c'est bas, plus c'est sombre
+SHADING_SMOOTHING = 4.0
+SHADING_TOLERANCE = 6.0   # m
+MIN_SHADING_AREA = 1500   # m², on ignore les taches plus petites
 
 
 def find_dtm(lon0, lat0, lon1, lat1):
@@ -169,11 +169,15 @@ def main(resort_id):
             if rings:
                 shading.append({"s": index, "r": [ring_to_latlon(r) for r in rings]})
 
-    data["contours"] = contours
-    data["shading"] = shading
-    data["elevation"] = {"min": int(smooth.min()), "max": int(smooth.max())}
+    # Le relief va dans un fichier à part : la liste des pistes se charge ainsi
+    # instantanément, et le relief (plus lourd) seulement quand on ouvre la carte.
+    for key in ("contours", "shading", "elevation"):
+        data.pop(key, None)
     with open(path, "w") as out:
         json.dump(data, out, ensure_ascii=False, separators=(",", ":"))
+    terrain = {"elevation": {"min": int(smooth.min()), "max": int(smooth.max())}, "contours": contours, "shading": shading}
+    with open(path.replace(".json", "-terrain.json"), "w") as out:
+        json.dump(terrain, out, ensure_ascii=False, separators=(",", ":"))
     print(f"{len(contours)} courbes ({sum(len(l['p']) for l in contours)} points), "
           f"{len(shading)} zones d'ombre ({sum(len(r) for s_ in shading for r in s_['r'])} points), "
           f"altitude {int(smooth.min())}–{int(smooth.max())} m")

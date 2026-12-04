@@ -34,6 +34,8 @@ final class SessionRecorder {
     @ObservationIgnored private var elapsedBeforePause: TimeInterval = 0
     @ObservationIgnored private var resumedAt: Date?
     @ObservationIgnored private var lastAnalysis = Date.distantPast
+    /// Analyse en cours en arrière-plan (une seule à la fois).
+    @ObservationIgnored private var analysisTask: Task<Void, Never>?
     @ObservationIgnored private var lastDraftSave = Date.distantPast
     @ObservationIgnored private var startWhenAuthorized = false
 
@@ -138,6 +140,8 @@ final class SessionRecorder {
     }
 
     private func stopTracking() {
+        analysisTask?.cancel()
+        analysisTask = nil
         location.stop()
         state = .idle
         resumedAt = nil
@@ -176,15 +180,34 @@ final class SessionRecorder {
         points.append(TrackPoint(location: location, altitude: barometricAltitude, source: .phone))
 
         let now = Date.now
-        if now.timeIntervalSince(lastAnalysis) >= 2 {
-            analysis = TrackAnalyzer.analyze(points)
+        if now.timeIntervalSince(lastAnalysis) >= 3 {
             lastAnalysis = now
+            refreshAnalysis()
         }
         if now.timeIntervalSince(lastDraftSave) >= 30 {
-            drafts.save(points)
             lastDraftSave = now
+            // Écriture de toute la trace : en arrière-plan, pour ne pas figer l'écran.
+            let snapshot = points
+            let store = drafts
+            Task.detached(priority: .background) { store.save(snapshot) }
         }
         liveActivity.update(contentState())
+    }
+
+    /// Recalcule descentes, vitesses et totaux **hors du thread principal**.
+    /// Sur une journée entière (20 000 points) l'analyse prend plusieurs dizaines de ms :
+    /// faite sur le thread principal, elle faisait saccader l'écran toutes les secondes.
+    private func refreshAnalysis() {
+        guard analysisTask == nil else { return }
+        let snapshot = points
+        analysisTask = Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                TrackAnalyzer.analyze(snapshot)
+            }.value
+            guard let self, !Task.isCancelled, self.state != .idle else { return }
+            self.analysis = result
+            self.analysisTask = nil
+        }
     }
 
     private func contentState(paused: Bool? = nil) -> SkiActivityAttributes.ContentState {
@@ -205,8 +228,10 @@ final class SessionRecorder {
 
     /// L'app a été fermée pendant une séance : on enregistre ce qui a été sauvé.
     private func recoverInterruptedSession() {
-        let recovered = drafts.load()
+        let store = drafts
         Task {
+            // Lecture du brouillon (potentiellement plusieurs Mo) hors du thread principal.
+            let recovered = await Task.detached(priority: .utility) { store.load() }.value
             await LiveActivityController.endOrphanedActivities()
             guard !recovered.isEmpty else { return }
             await SessionStore.saveRecording(points: recovered, in: context)

@@ -273,7 +273,7 @@ public struct PisteStatistics: Sendable {
 extension ResortCatalog {
     /// La station dont le domaine contient ce point (à `radius` mètres de son centre).
     public static func resort(near point: Coordinate, within radius: Double = 5_000) -> ResortMap? {
-        all
+        withoutTerrain
             .map { ($0, Geo.distance(lat1: $0.center.latitude, lon1: $0.center.longitude, lat2: point.latitude, lon2: point.longitude)) }
             .filter { $0.1 <= radius }
             .min { $0.1 < $1.1 }?.0

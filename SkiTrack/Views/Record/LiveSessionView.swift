@@ -3,35 +3,26 @@ import SkiCore
 import SwiftUI
 
 /// Écran pendant l'enregistrement.
+///
+/// Chaque bloc est une vue à part qui ne lit que ce dont elle a besoin : la vitesse change
+/// à chaque point GPS (~1 fois par seconde), mais le reste de l'écran (statistiques, carte)
+/// ne change que toutes les ~3 s. Sans ça, tout l'écran était redessiné chaque seconde.
 struct LiveSessionView: View {
     @Environment(SessionRecorder.self) private var recorder
     let onFinished: (SkiSession?) -> Void
 
     @State private var confirmStop = false
-    @State private var mapPosition: MapCameraPosition = .userLocation(fallback: .automatic)
 
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                topBar
-                SpeedGauge(
-                    speed: recorder.state == .paused ? 0 : recorder.currentSpeed,
-                    maxSpeed: recorder.analysis.maxSpeed
-                )
-                .frame(height: 250)
-                .padding(.vertical, 4)
-
-                LazyVGrid(columns: statColumns, spacing: 12) {
-                    StatTile(title: "Descentes", value: "\(recorder.analysis.runCount)", symbol: "figure.skiing.downhill", color: Theme.ice)
-                    StatTile(title: "Vitesse max", value: Format.speed(recorder.analysis.maxSpeed, decimals: 1), unit: "km/h", symbol: "gauge.with.dots.needle.67percent", color: Theme.speed)
-                    StatTile(title: "Dénivelé", value: Format.meters(recorder.analysis.verticalDrop), unit: "m", symbol: "arrow.down.right", color: Theme.vertical)
-                    StatTile(title: "Distance ski", value: Format.kilometers(recorder.analysis.skiDistance), unit: "km", symbol: "point.topleft.down.to.point.bottomright.curvepath", color: Theme.distance)
-                    StatTile(title: "Altitude", value: recorder.currentAltitude.map { Format.meters($0) } ?? "–", unit: "m", symbol: "mountain.2", color: Theme.altitude)
-                    StatTile(title: "Temps de ski", value: Format.duration(recorder.analysis.skiDuration), symbol: "stopwatch", color: Theme.ice)
-                }
-
-                liveMap
-                controls
+                LiveHeader()
+                LiveGauge()
+                    .frame(height: 250)
+                    .padding(.vertical, 4)
+                LiveStats()
+                LiveMap()
+                LiveControls { confirmStop = true }
             }
             .padding()
         }
@@ -45,8 +36,13 @@ struct LiveSessionView: View {
             Button("Continuer à skier", role: .cancel) {}
         }
     }
+}
 
-    private var topBar: some View {
+/// Phase en cours + chrono.
+private struct LiveHeader: View {
+    @Environment(SessionRecorder.self) private var recorder
+
+    var body: some View {
         HStack {
             Label(recorder.phase.label, systemImage: recorder.phase.symbol)
                 .font(.subheadline.weight(.semibold))
@@ -76,10 +72,45 @@ struct LiveSessionView: View {
         case .stopped, .moving: .secondary
         }
     }
+}
 
-    private var liveMap: some View {
-        let coordinates = recorder.analysis.coordinates(maxCount: 800)
-        return Map(position: $mapPosition) {
+/// Compteur de vitesse : la seule vue qui bouge à chaque point GPS.
+private struct LiveGauge: View {
+    @Environment(SessionRecorder.self) private var recorder
+
+    var body: some View {
+        SpeedGauge(
+            speed: recorder.state == .paused ? 0 : recorder.currentSpeed,
+            maxSpeed: recorder.analysis.maxSpeed
+        )
+    }
+}
+
+private struct LiveStats: View {
+    @Environment(SessionRecorder.self) private var recorder
+
+    var body: some View {
+        let analysis = recorder.analysis
+        LazyVGrid(columns: statColumns, spacing: 12) {
+            StatTile(title: "Descentes", value: "\(analysis.runCount)", symbol: "figure.skiing.downhill", color: Theme.ice)
+            StatTile(title: "Vitesse max", value: Format.speed(analysis.maxSpeed, decimals: 1), unit: "km/h", symbol: "gauge.with.dots.needle.67percent", color: Theme.speed)
+            StatTile(title: "Dénivelé", value: Format.meters(analysis.verticalDrop), unit: "m", symbol: "arrow.down.right", color: Theme.vertical)
+            StatTile(title: "Distance ski", value: Format.kilometers(analysis.skiDistance), unit: "km", symbol: "point.topleft.down.to.point.bottomright.curvepath", color: Theme.distance)
+            StatTile(title: "Altitude", value: recorder.currentAltitude.map { Format.meters($0) } ?? "–", unit: "m", symbol: "mountain.2", color: Theme.altitude)
+            StatTile(title: "Temps de ski", value: Format.duration(analysis.skiDuration), symbol: "stopwatch", color: Theme.ice)
+        }
+    }
+}
+
+/// Carte du parcours en direct.
+private struct LiveMap: View {
+    @Environment(SessionRecorder.self) private var recorder
+    @State private var mapPosition: MapCameraPosition = .userLocation(fallback: .automatic)
+
+    var body: some View {
+        // Le tracé n'est recalculé que quand l'analyse change (toutes les ~3 s).
+        let coordinates = recorder.analysis.coordinates(maxCount: 300)
+        Map(position: $mapPosition) {
             UserAnnotation()
             if coordinates.count > 1 {
                 MapPolyline(coordinates: coordinates)
@@ -91,8 +122,13 @@ struct LiveSessionView: View {
         .frame(height: 220)
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
+}
 
-    private var controls: some View {
+private struct LiveControls: View {
+    @Environment(SessionRecorder.self) private var recorder
+    let onStop: () -> Void
+
+    var body: some View {
         HStack(spacing: 12) {
             Button {
                 recorder.state == .paused ? recorder.resume() : recorder.pause()
@@ -107,9 +143,7 @@ struct LiveSessionView: View {
                 .background(Theme.cardRaised, in: Capsule())
             }
 
-            Button {
-                confirmStop = true
-            } label: {
+            Button(action: onStop) {
                 Label("Terminer", systemImage: "stop.fill")
                     .font(.headline)
                     .frame(maxWidth: .infinity)

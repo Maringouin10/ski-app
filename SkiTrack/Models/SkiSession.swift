@@ -74,6 +74,22 @@ final class SkiSession {
 
     var points: [TrackPoint] { TrackCoding.decode(trackData) }
 
+    /// Séances **sans leur trace GPS** (plusieurs Mo chacune) : suffisant pour les listes,
+    /// et la trace n'est lue que quand on ouvre une séance.
+    static func summaries(limit: Int? = nil) -> FetchDescriptor<SkiSession> {
+        var descriptor = FetchDescriptor<SkiSession>(sortBy: [SortDescriptor(\.startDate, order: .reverse)])
+        descriptor.propertiesToFetch = [
+            \SkiSession.id, \SkiSession.startDate, \SkiSession.endDate, \SkiSession.resortName,
+            \SkiSession.sourceRaw, \SkiSession.watchWorkoutID, \SkiSession.exportedWorkoutID,
+            \SkiSession.runCount, \SkiSession.maxSpeed, \SkiSession.averageRunSpeed,
+            \SkiSession.skiDistance, \SkiSession.totalDistance, \SkiSession.verticalDrop,
+            \SkiSession.maxAltitude, \SkiSession.skiDuration, \SkiSession.liftCount,
+            \SkiSession.averageHeartRate, \SkiSession.maxHeartRate, \SkiSession.activeEnergy,
+        ]
+        descriptor.fetchLimit = limit
+        return descriptor
+    }
+
     var duration: TimeInterval { max(0, endDate.timeIntervalSince(startDate)) }
 
     var dateRange: ClosedRange<Date> { startDate...max(startDate, endDate) }

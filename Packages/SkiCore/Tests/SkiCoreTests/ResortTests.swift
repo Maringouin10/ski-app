@@ -84,10 +84,20 @@ final class ContourTests: XCTestCase {
         }
     }
 
+    func testLightLoadSkipsTerrainButKeepsPistes() throws {
+        let full = try XCTUnwrap(ResortCatalog.all.first)
+        let light = try XCTUnwrap(ResortCatalog.withoutTerrain.first)
+        XCTAssertTrue(light.contours.isEmpty)
+        XCTAssertTrue(light.shading.isEmpty)
+        XCTAssertEqual(light.pistes.count, full.pistes.count)
+        XCTAssertEqual(light.pisteGroups.count, full.pisteGroups.count)
+        XCTAssertEqual(light.openPisteCount, full.openPisteCount)
+    }
+
     func testBromontHasTerrainShading() throws {
         let bromont = try XCTUnwrap(ResortCatalog.all.first)
-        XCTAssertGreaterThan(bromont.shading.count, 100)
-        XCTAssertEqual(Set(bromont.shading.map(\.level)), [1, 2, 3, 4])
+        XCTAssertGreaterThan(bromont.shading.count, 80)
+        XCTAssertEqual(Set(bromont.shading.map(\.level)), [1, 2, 3])
         for zone in bromont.shading {
             XCTAssertFalse(zone.rings.isEmpty)
             XCTAssertTrue(zone.rings.allSatisfy { $0.count >= 4 })

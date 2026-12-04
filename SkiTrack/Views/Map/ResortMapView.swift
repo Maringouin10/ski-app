@@ -49,6 +49,83 @@ private struct ShadingPolygon: Identifiable {
     let polygon: MKPolygon
 }
 
+private struct PisteLine: Identifiable {
+    let id: Int
+    let groupID: String
+    let level: Level
+    let isClosed: Bool
+    let coordinates: [CLLocationCoordinate2D]
+
+    var lineColor: Color { isClosed ? .gray : level.color }
+    var casingColor: Color { isClosed ? .white.opacity(0.6) : level.casing }
+}
+
+private struct LiftLine: Identifiable {
+    let id: Int
+    let coordinates: [CLLocationCoordinate2D]
+}
+
+private struct ContourPath: Identifiable {
+    let id: Int
+    let isMajor: Bool
+    let coordinates: [CLLocationCoordinate2D]
+}
+
+private struct ContourLabel: Identifiable {
+    let id: Int
+    let text: String
+    let coordinate: CLLocationCoordinate2D
+}
+
+/// Tout ce que la carte dessine, converti **une seule fois** en types MapKit (hors du
+/// thread principal). Sans ça, chaque geste sur la carte reconvertissait des milliers de points.
+private struct MapScene: @unchecked Sendable {
+    let pistes: [PisteLine]
+    let lifts: [LiftLine]
+    let contours: [ContourPath]
+    let contourLabels: [ContourLabel]
+    let shading: [ShadingPolygon]
+    /// Aplat blanc du mode relief.
+    let canvas: [CLLocationCoordinate2D]
+
+    init(resort: ResortMap) {
+        pistes = resort.pistes.map {
+            PisteLine(id: $0.id, groupID: Self.groupID(of: $0), level: $0.level, isClosed: $0.isClosed, coordinates: $0.path.map(\.coordinate))
+        }
+        lifts = resort.lifts.map { LiftLine(id: $0.id, coordinates: $0.path.map(\.coordinate)) }
+        contours = resort.contours.enumerated().map {
+            ContourPath(id: $0.offset, isMajor: $0.element.isMajor, coordinates: $0.element.path.map(\.coordinate))
+        }
+        contourLabels = resort.contours.enumerated().filter { $0.element.isMajor }.map {
+            ContourLabel(id: $0.offset, text: "\($0.element.elevation) m", coordinate: $0.element.midpoint.coordinate)
+        }
+        shading = resort.shading.enumerated().compactMap { index, zone in
+            guard let outer = zone.rings.first else { return nil }
+            let holes = zone.rings.dropFirst().map { ring -> MKPolygon in
+                var coordinates = ring.map(\.coordinate)
+                return MKPolygon(coordinates: &coordinates, count: coordinates.count)
+            }
+            var coordinates = outer.map(\.coordinate)
+            let polygon = MKPolygon(coordinates: &coordinates, count: coordinates.count, interiorPolygons: holes.isEmpty ? nil : holes)
+            return ShadingPolygon(id: index, polygon: polygon)
+        }
+        // Rectangle d'environ 13 × 18 km : assez pour couvrir l'écran, sans surcharger MapKit.
+        let c = resort.center
+        let dLat = 0.08, dLon = 0.12
+        canvas = [
+            CLLocationCoordinate2D(latitude: c.latitude - dLat, longitude: c.longitude - dLon),
+            CLLocationCoordinate2D(latitude: c.latitude - dLat, longitude: c.longitude + dLon),
+            CLLocationCoordinate2D(latitude: c.latitude + dLat, longitude: c.longitude + dLon),
+            CLLocationCoordinate2D(latitude: c.latitude + dLat, longitude: c.longitude - dLon),
+        ]
+    }
+
+    /// Même clé que `ResortMap.pisteGroups`.
+    static func groupID(of piste: Piste) -> String {
+        piste.name.map { "\($0)|\(piste.level.rawValue)" } ?? "id\(piste.id)"
+    }
+}
+
 private enum MapItem: Hashable {
     case piste(String)
     case lift(Int)
@@ -56,103 +133,116 @@ private enum MapItem: Hashable {
 
 /// Carte 3D d'une station avec ses pistes (vertes, bleues, noires) et ses remontées.
 struct ResortMapView: View {
-    private let resorts = ResortCatalog.all
+    /// Chargées en arrière-plan à l'ouverture de l'onglet (le relief pèse ~400 Ko).
+    @State private var resorts: [ResortMap] = []
+    @State private var isLoading = true
+    @State private var scene: MapScene?
 
-    @State private var resortID = ResortCatalog.all.first?.id ?? ""
+    @State private var resortID = ""
     @State private var position: MapCameraPosition = .automatic
-    @State private var cameraDistance: Double = 6000
+    /// Palier de zoom (0 = loin … 4 = très près). On ne redessine la carte que quand il change.
+    @State private var zoomStep = 0
     @State private var hiddenLevels: Set<Level> = [.freeride]
     @State private var showLifts = true
     @State private var selection: MapItem?
     @AppStorage("resortMapMode") private var mode = MapMode.satellite
-    /// Zones d'ombre du relief, converties une fois pour toutes en polygones MapKit.
-    @State private var shadingPolygons: [ShadingPolygon] = []
 
     private var resort: ResortMap? { resorts.first { $0.id == resortID } }
 
-    /// En dessous de cette distance de caméra (m), les noms s'affichent.
-    private let labelDistance = 3200.0
-    /// Au-delà, on masque les repères des pistes (la carte serait un tas de pastilles).
-    private let markerDistance = 4800.0
-    /// En dessous, on affiche l'altitude des courbes maîtresses.
-    private let contourLabelDistance = 2200.0
-
-    /// 0 = tout dézoomé, 1 = très près : sert à épaissir les traits progressivement.
-    private var zoom: Double {
-        let far = 6500.0, near = 700.0
-        return min(1, max(0, (far - cameraDistance) / (far - near)))
+    // Paliers : distance de la caméra (m) → palier.
+    private static func step(for distance: Double) -> Int {
+        switch distance {
+        case ..<1500: 4
+        case ..<2400: 3
+        case ..<3600: 2
+        case ..<5200: 1
+        default: 0
+        }
     }
 
-    private var pisteWidth: Double { 1.3 + 3.2 * zoom }
-    private var casingWidth: Double { pisteWidth + 1.2 + 1.2 * zoom }
-    private var liftWidth: Double { 1.2 + 1.3 * zoom }
+    // Épaisseurs par palier : fines de loin (sinon « un tas de lignes »), épaisses de près.
+    private var pisteWidth: Double { [1.4, 2.0, 2.7, 3.5, 4.4][zoomStep] }
+    private var casingWidth: Double { [2.4, 3.4, 4.4, 5.6, 7.0][zoomStep] }
+    private var liftWidth: Double { [1.2, 1.5, 1.9, 2.3, 2.6][zoomStep] }
+    /// Repères des pistes à partir du palier 1, noms à partir du palier 2, altitudes des courbes au palier 3.
+    private var showsMarkers: Bool { zoomStep >= 1 }
+    private var showsNames: Bool { zoomStep >= 2 }
+    private var showsContourLabels: Bool { zoomStep >= 3 }
 
     var body: some View {
         ZStack {
-            if let resort {
-                map(of: resort)
+            if let resort, let scene {
+                map(of: resort, scene: scene)
                     .ignoresSafeArea(edges: .top)
                 overlays(of: resort)
+            } else if isLoading {
+                VStack(spacing: 12) {
+                    ProgressView().controlSize(.large)
+                    Text("Chargement de la carte…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             } else {
                 ContentUnavailableView("Carte indisponible", systemImage: "map", description: Text("Les données de la station sont introuvables."))
             }
         }
         .background(Theme.background)
+        // Lecture du fichier et conversion en types MapKit : hors du thread principal.
+        .task {
+            guard resorts.isEmpty else { return }
+            resorts = await Task.detached(priority: .userInitiated) { ResortCatalog.all }.value
+            resortID = resorts.first?.id ?? ""
+            isLoading = false
+        }
         .task(id: resortID) {
-            shadingPolygons = resort.map(Self.makePolygons) ?? []
-        }
-        .onAppear {
-            if let resort {
-                position = initialCamera(for: resort)
-                cameraDistance = resort.cameraDistance
-            }
-        }
-        .onChange(of: resortID) {
+            guard let resort else { return }
             selection = nil
-            if let resort {
-                cameraDistance = resort.cameraDistance
-                withAnimation(.easeInOut(duration: 1.2)) { position = initialCamera(for: resort) }
-            }
+            scene = await Task.detached(priority: .userInitiated) { MapScene(resort: resort) }.value
+            zoomStep = Self.step(for: resort.cameraDistance)
+            position = initialCamera(for: resort)
         }
     }
 
     // MARK: - Carte
 
-    private func map(of resort: ResortMap) -> some View {
-        let groups = resort.pisteGroups.filter { !hiddenLevels.contains($0.level) }
+    private func map(of resort: ResortMap, scene: MapScene) -> some View {
+        let visiblePistes = scene.pistes.filter { !hiddenLevels.contains($0.level) }
         let selectedKey: String? = if case .piste(let key) = selection { key } else { nil }
         let selectedLift: Int? = if case .lift(let id) = selection { id } else { nil }
         let dimOthers = selection != nil
         let relief = mode == .relief
-        let showContourLabels = cameraDistance < contourLabelDistance
         let style: MapStyle = relief
             ? .standard(elevation: .realistic, emphasis: .muted, pointsOfInterest: .excludingAll)
             : .hybrid(elevation: .realistic, pointsOfInterest: .excludingAll)
+        // Repères : seulement de près (sinon un tas de pastilles) ; de loin, juste la piste choisie.
+        let markerGroups = resort.pisteGroups.filter { group in
+            !hiddenLevels.contains(group.level) && (showsMarkers || group.id == selectedKey)
+        }
 
         return Map(position: $position) {
-            // 0. Relief : ombrage, puis courbes de niveau (fines, les « maîtresses » plus marquées).
+            // 0. Relief : aplat blanc, ombrage, puis courbes de niveau.
             if relief {
-                // Aplat blanc opaque : cache le vert des parcs et forêts du fond de carte
-                // (qui masquait les pistes vertes). Le relief reste visible grâce à l'ombrage.
-                MapPolygon(coordinates: whiteCanvas(around: resort.center))
+                // L'aplat blanc cache le vert des parcs et forêts du fond de carte
+                // (qui masquait les pistes vertes).
+                MapPolygon(coordinates: scene.canvas)
                     .foregroundStyle(Color.white)
                     .stroke(.clear, lineWidth: 0)
-                ForEach(shadingPolygons) { zone in
+                ForEach(scene.shading) { zone in
                     MapPolygon(zone.polygon)
-                        .foregroundStyle(Color.black.opacity(0.07))
+                        .foregroundStyle(Color.black.opacity(0.09))
                         .stroke(.clear, lineWidth: 0)
                 }
-                ForEach(Array(resort.contours.enumerated()), id: \.offset) { _, line in
-                    MapPolyline(coordinates: line.path.map(\.coordinate))
+                ForEach(scene.contours) { line in
+                    MapPolyline(coordinates: line.coordinates)
                         .stroke(
                             Color(red: 0.50, green: 0.37, blue: 0.26).opacity(line.isMajor ? 0.9 : 0.55),
                             style: StrokeStyle(lineWidth: line.isMajor ? 1.3 : 0.7, lineCap: .round, lineJoin: .round)
                         )
                 }
-                if showContourLabels {
-                    ForEach(Array(resort.contours.filter(\.isMajor).enumerated()), id: \.offset) { _, line in
-                        Annotation("", coordinate: line.midpoint.coordinate, anchor: .center) {
-                            Text("\(line.elevation) m")
+                if showsContourLabels {
+                    ForEach(scene.contourLabels) { label in
+                        Annotation("", coordinate: label.coordinate, anchor: .center) {
+                            Text(label.text)
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(Color(red: 0.45, green: 0.33, blue: 0.22))
                                 .padding(.horizontal, 3)
@@ -164,62 +254,56 @@ struct ResortMapView: View {
             }
 
             // 1. Liserés (dessous), pour que les pistes ressortent du fond.
-            ForEach(groups) { group in
-                let highlighted = group.id == selectedKey
-                ForEach(group.pistes) { piste in
-                    MapPolyline(coordinates: piste.path.map(\.coordinate))
-                        .stroke(
-                            highlighted ? Color.yellow : group.casingColor.opacity(dimOthers ? 0.35 : 0.9),
-                            style: StrokeStyle(lineWidth: casingWidth + (highlighted ? 3 : 0), lineCap: .round, lineJoin: .round)
-                        )
-                }
+            //    Inutiles (et coûteux) quand tout est dézoomé, sauf pour la piste choisie.
+            ForEach(visiblePistes.filter { zoomStep >= 1 || $0.groupID == selectedKey }) { line in
+                let highlighted = line.groupID == selectedKey
+                MapPolyline(coordinates: line.coordinates)
+                    .stroke(
+                        highlighted ? Color.yellow : line.casingColor.opacity(dimOthers ? 0.35 : 0.9),
+                        style: StrokeStyle(lineWidth: casingWidth + (highlighted ? 3 : 0), lineCap: .round, lineJoin: .round)
+                    )
             }
 
             // 2. Couleur de la piste.
-            ForEach(groups) { group in
-                let highlighted = group.id == selectedKey
-                ForEach(group.pistes) { piste in
-                    MapPolyline(coordinates: piste.path.map(\.coordinate))
-                        .stroke(
-                            group.lineColor.opacity(dimOthers && !highlighted ? 0.45 : 1),
-                            style: StrokeStyle(
-                                lineWidth: pisteWidth + (highlighted ? 2 : 0),
-                                lineCap: .round,
-                                lineJoin: .round,
-                                dash: group.isClosed ? [2, 5] : (group.level == .freeride ? [6, 4] : [])
-                            )
+            ForEach(visiblePistes) { line in
+                let highlighted = line.groupID == selectedKey
+                MapPolyline(coordinates: line.coordinates)
+                    .stroke(
+                        line.lineColor.opacity(dimOthers && !highlighted ? 0.45 : 1),
+                        style: StrokeStyle(
+                            lineWidth: pisteWidth + (highlighted ? 2 : 0),
+                            lineCap: .round,
+                            lineJoin: .round,
+                            dash: line.isClosed ? [2, 5] : (line.level == .freeride ? [6, 4] : [])
                         )
-                }
+                    )
             }
 
             // 3. Remontées : câble blanc sur liseré sombre.
             if showLifts {
-                ForEach(resort.lifts) { lift in
+                ForEach(scene.lifts) { lift in
                     let highlighted = lift.id == selectedLift
-                    MapPolyline(coordinates: lift.path.map(\.coordinate))
+                    MapPolyline(coordinates: lift.coordinates)
                         .stroke(highlighted ? Color.yellow : .black.opacity(0.85), style: StrokeStyle(lineWidth: liftWidth + 1.6 + (highlighted ? 2 : 0), lineCap: .round))
-                    MapPolyline(coordinates: lift.path.map(\.coordinate))
+                    MapPolyline(coordinates: lift.coordinates)
                         .stroke(.white, style: StrokeStyle(lineWidth: liftWidth, lineCap: .butt, dash: [6, 4]))
                 }
             }
 
-            // 4. Repères touchables (pistes : seulement quand on est assez près).
-            ForEach(groups) { group in
-                if cameraDistance < markerDistance || group.id == selectedKey {
-                    let piste = group.labelPiste
-                    Annotation("", coordinate: piste.midpoint.coordinate, anchor: .center) {
-                        Button {
-                            selection = .piste(group.id)
-                        } label: {
-                            PisteMarker(
-                                group: group,
-                                showsName: cameraDistance < labelDistance || group.id == selectedKey,
-                                isSelected: group.id == selectedKey,
-                                compact: cameraDistance >= labelDistance
-                            )
-                        }
-                        .buttonStyle(.plain)
+            // 4. Repères touchables.
+            ForEach(markerGroups) { group in
+                Annotation("", coordinate: group.labelPiste.midpoint.coordinate, anchor: .center) {
+                    Button {
+                        selection = .piste(group.id)
+                    } label: {
+                        PisteMarker(
+                            group: group,
+                            showsName: showsNames || group.id == selectedKey,
+                            isSelected: group.id == selectedKey,
+                            compact: !showsNames
+                        )
                     }
+                    .buttonStyle(.plain)
                 }
             }
 
@@ -231,9 +315,9 @@ struct ResortMapView: View {
                         } label: {
                             LiftMarker(
                                 lift: lift,
-                                showsName: cameraDistance < labelDistance || lift.id == selectedLift,
+                                showsName: showsNames || lift.id == selectedLift,
                                 isSelected: lift.id == selectedLift,
-                                compact: cameraDistance >= labelDistance
+                                compact: !showsNames
                             )
                         }
                         .buttonStyle(.plain)
@@ -250,31 +334,8 @@ struct ResortMapView: View {
             MapScaleView()
         }
         .onMapCameraChange(frequency: .onEnd) { context in
-            cameraDistance = context.camera.distance
-        }
-    }
-
-    /// Grand rectangle (~40 × 55 km) qui recouvre tout ce qu'on peut voir autour de la station.
-    private func whiteCanvas(around center: Coordinate) -> [CLLocationCoordinate2D] {
-        let dLat = 0.25, dLon = 0.35
-        return [
-            CLLocationCoordinate2D(latitude: center.latitude - dLat, longitude: center.longitude - dLon),
-            CLLocationCoordinate2D(latitude: center.latitude - dLat, longitude: center.longitude + dLon),
-            CLLocationCoordinate2D(latitude: center.latitude + dLat, longitude: center.longitude + dLon),
-            CLLocationCoordinate2D(latitude: center.latitude + dLat, longitude: center.longitude - dLon),
-        ]
-    }
-
-    private static func makePolygons(for resort: ResortMap) -> [ShadingPolygon] {
-        resort.shading.enumerated().compactMap { index, zone in
-            guard let outer = zone.rings.first else { return nil }
-            let holes = zone.rings.dropFirst().map { ring -> MKPolygon in
-                var coordinates = ring.map(\.coordinate)
-                return MKPolygon(coordinates: &coordinates, count: coordinates.count)
-            }
-            var coordinates = outer.map(\.coordinate)
-            let polygon = MKPolygon(coordinates: &coordinates, count: coordinates.count, interiorPolygons: holes.isEmpty ? nil : holes)
-            return ShadingPolygon(id: index, polygon: polygon)
+            let step = Self.step(for: context.camera.distance)
+            if step != zoomStep { zoomStep = step }
         }
     }
 

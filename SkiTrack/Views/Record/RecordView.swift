@@ -43,7 +43,7 @@ struct RecordView: View {
 private struct IdleView: View {
     @Environment(SessionRecorder.self) private var recorder
     @Environment(\.openURL) private var openURL
-    @Query(sort: \SkiSession.startDate, order: .reverse) private var sessions: [SkiSession]
+    @Query(SkiSession.summaries(limit: 1)) private var sessions: [SkiSession]
     @State private var pulse = false
 
     var body: some View {
