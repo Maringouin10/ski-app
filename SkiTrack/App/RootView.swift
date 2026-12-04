@@ -6,6 +6,7 @@ struct RootView: View {
 
     enum Tab: Hashable {
         case record
+        case map
         case history
     }
 
@@ -14,6 +15,10 @@ struct RootView: View {
             RecordView()
                 .tabItem { Label("Suivi", systemImage: "figure.skiing.downhill") }
                 .tag(Tab.record)
+
+            ResortMapView()
+                .tabItem { Label("Carte", systemImage: "map.fill") }
+                .tag(Tab.map)
 
             HistoryView()
                 .tabItem { Label("Historique", systemImage: "calendar") }

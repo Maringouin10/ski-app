@@ -8,7 +8,7 @@ let package = Package(
         .library(name: "SkiCore", targets: ["SkiCore"])
     ],
     targets: [
-        .target(name: "SkiCore"),
+        .target(name: "SkiCore", resources: [.process("Resources")]),
         .testTarget(name: "SkiCoreTests", dependencies: ["SkiCore"])
     ]
 )

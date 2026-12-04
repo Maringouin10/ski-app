@@ -13,6 +13,7 @@ Cette première version se concentre sur **le suivi des séances** : nombre de d
 - **Import Apple Watch** (via Apple Santé) : les séances « Ski » / « Snowboard » de l'app Exercice sont importées avec leur parcours GPS, le cardio et les calories.
 - **Fusion iPhone + Watch** : si les deux ont enregistré la même sortie, une seule séance est gardée. La trace de l'iPhone sert de base, les points de la Watch bouchent les trous (perte de GPS), et la Watch apporte cardio et calories.
 - **Export vers Santé** des séances enregistrées sur l'iPhone (avec le parcours).
+- **Carte 3D des stations** (onglet Carte) : choix de la montagne en haut (pour l'instant **Bromont**), relief satellite en 3D, pistes tracées dans leur couleur (verte, bleue, noire ; double noire avec un liseré rouge ; hors-piste en orange pointillé) et remontées. Un toucher sur une piste ou une remontée affiche son nom et sa longueur ; la légende du bas sert de filtre. Les noms apparaissent quand on zoome.
 - **Historique** : totaux de la saison, séances par mois, détail avec carte satellite en relief, graphiques d'altitude et de vitesse, liste des descentes (la plus rapide est marquée ⚡), détail de chaque descente.
 
 ## Structure
@@ -26,7 +27,12 @@ SkiTrack/                   L'app iOS (SwiftUI, SwiftData, HealthKit, MapKit, Ch
   Views/                    Écrans
 SkiTrackWidgets/            Extension Live Activity / Dynamic Island
 Shared/                     Code commun à l'app et à l'extension
+Tools/build_resort.py       Fabrique les données d'une station à partir d'OpenStreetMap
 ```
+
+### Ajouter une station
+
+Les pistes viennent d'OpenStreetMap (© contributeurs OpenStreetMap, licence ODbL) et sont embarquées dans l'app (`Packages/SkiCore/Sources/SkiCore/Resources/<station>.json`), donc la carte marche sans réseau en montagne. Pour en ajouter une : récupère les données avec la requête Overpass décrite en tête de `Tools/build_resort.py`, lance le script, puis ajoute l'identifiant de la station dans `ResortCatalog.all` (`Resort.swift`). Les couleurs viennent du tag OSM `piste:difficulty` : la qualité de la carte dépend donc de la complétude d'OSM pour la station.
 
 ### Comment les descentes sont détectées
 

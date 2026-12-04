@@ -17,3 +17,12 @@ public enum Geo {
         return 2 * earthRadius * asin(min(1, sqrt(h)))
     }
 }
+
+extension Geo {
+    /// Longueur (m) d'un tracé.
+    public static func length(of path: [Coordinate]) -> Double {
+        zip(path, path.dropFirst()).reduce(0) {
+            $0 + distance(lat1: $1.0.latitude, lon1: $1.0.longitude, lat2: $1.1.latitude, lon2: $1.1.longitude)
+        }
+    }
+}
