@@ -1,0 +1,10 @@
+# Xcode (le projet est généré par XcodeGen depuis project.yml)
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+DerivedData/
+build/
+.build/
+.swiftpm/
+*.xcresult
+.DS_Store
