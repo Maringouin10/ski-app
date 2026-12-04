@@ -43,6 +43,12 @@ enum MapMode: String, CaseIterable {
     }
 }
 
+/// Zone d'ombre prête à être dessinée.
+private struct ShadingPolygon: Identifiable {
+    let id: Int
+    let polygon: MKPolygon
+}
+
 private enum MapItem: Hashable {
     case piste(String)
     case lift(Int)
@@ -59,6 +65,8 @@ struct ResortMapView: View {
     @State private var showLifts = true
     @State private var selection: MapItem?
     @AppStorage("resortMapMode") private var mode = MapMode.satellite
+    /// Zones d'ombre du relief, converties une fois pour toutes en polygones MapKit.
+    @State private var shadingPolygons: [ShadingPolygon] = []
 
     private var resort: ResortMap? { resorts.first { $0.id == resortID } }
 
@@ -66,8 +74,7 @@ struct ResortMapView: View {
     private let labelDistance = 3200.0
     /// Au-delà, on masque les repères des pistes (la carte serait un tas de pastilles).
     private let markerDistance = 4800.0
-    /// En dessous, on ajoute les courbes de niveau intermédiaires et leur altitude.
-    private let detailedContourDistance = 3800.0
+    /// En dessous, on affiche l'altitude des courbes maîtresses.
     private let contourLabelDistance = 2200.0
 
     /// 0 = tout dézoomé, 1 = très près : sert à épaissir les traits progressivement.
@@ -91,6 +98,9 @@ struct ResortMapView: View {
             }
         }
         .background(Theme.background)
+        .task(id: resortID) {
+            shadingPolygons = resort.map(Self.makePolygons) ?? []
+        }
         .onAppear {
             if let resort {
                 position = initialCamera(for: resort)
@@ -114,23 +124,25 @@ struct ResortMapView: View {
         let selectedLift: Int? = if case .lift(let id) = selection { id } else { nil }
         let dimOthers = selection != nil
         let relief = mode == .relief
-        let showDetailedContours = cameraDistance < detailedContourDistance
         let showContourLabels = cameraDistance < contourLabelDistance
         let style: MapStyle = relief
             ? .standard(elevation: .realistic, emphasis: .muted, pointsOfInterest: .excludingAll)
             : .hybrid(elevation: .realistic, pointsOfInterest: .excludingAll)
 
         return Map(position: $position) {
-            // 0. Courbes de niveau (mode relief) : fines, les « maîtresses » plus marquées.
+            // 0. Relief : ombrage, puis courbes de niveau (fines, les « maîtresses » plus marquées).
             if relief {
+                ForEach(shadingPolygons) { zone in
+                    MapPolygon(zone.polygon)
+                        .foregroundStyle(Color.black.opacity(0.07))
+                        .stroke(.clear, lineWidth: 0)
+                }
                 ForEach(Array(resort.contours.enumerated()), id: \.offset) { _, line in
-                    if line.isMajor || showDetailedContours {
-                        MapPolyline(coordinates: line.path.map(\.coordinate))
-                            .stroke(
-                                Color(red: 0.55, green: 0.42, blue: 0.30).opacity(line.isMajor ? 0.85 : 0.5),
-                                style: StrokeStyle(lineWidth: line.isMajor ? 1.3 : 0.7, lineCap: .round, lineJoin: .round)
-                            )
-                    }
+                    MapPolyline(coordinates: line.path.map(\.coordinate))
+                        .stroke(
+                            Color(red: 0.50, green: 0.37, blue: 0.26).opacity(line.isMajor ? 0.9 : 0.55),
+                            style: StrokeStyle(lineWidth: line.isMajor ? 1.3 : 0.7, lineCap: .round, lineJoin: .round)
+                        )
                 }
                 if showContourLabels {
                     ForEach(Array(resort.contours.filter(\.isMajor).enumerated()), id: \.offset) { _, line in
@@ -237,12 +249,25 @@ struct ResortMapView: View {
         }
     }
 
+    private static func makePolygons(for resort: ResortMap) -> [ShadingPolygon] {
+        resort.shading.enumerated().compactMap { index, zone in
+            guard let outer = zone.rings.first else { return nil }
+            let holes = zone.rings.dropFirst().map { ring -> MKPolygon in
+                var coordinates = ring.map(\.coordinate)
+                return MKPolygon(coordinates: &coordinates, count: coordinates.count)
+            }
+            var coordinates = outer.map(\.coordinate)
+            let polygon = MKPolygon(coordinates: &coordinates, count: coordinates.count, interiorPolygons: holes.isEmpty ? nil : holes)
+            return ShadingPolygon(id: index, polygon: polygon)
+        }
+    }
+
     private func initialCamera(for resort: ResortMap) -> MapCameraPosition {
         .camera(MapCamera(
             centerCoordinate: resort.center.coordinate,
             distance: resort.cameraDistance,
             heading: 0,
-            pitch: 60
+            pitch: 65
         ))
     }
 
@@ -257,7 +282,7 @@ struct ResortMapView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             filters(of: resort)
-            Text(resort.attribution)
+            Text(mode == .relief ? "\(resort.attribution) · Relief : © Ressources naturelles Canada (LiDAR)" : resort.attribution)
                 .font(.caption2)
                 .foregroundStyle(.white.opacity(0.85))
                 .shadow(radius: 2)

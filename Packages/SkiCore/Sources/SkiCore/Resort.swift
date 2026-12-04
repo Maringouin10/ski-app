@@ -61,6 +61,14 @@ public struct ContourLine: Hashable, Sendable {
     public var midpoint: Coordinate { path[path.count / 2] }
 }
 
+/// Zone d'ombre du relief (polygone à poser sur la carte).
+/// Les zones de niveaux 1 à 4 se superposent : plus il y en a, plus c'est sombre.
+public struct ShadingZone: Hashable, Sendable {
+    public let level: Int
+    /// Premier anneau = contour extérieur, les suivants = trous.
+    public let rings: [[Coordinate]]
+}
+
 /// Un segment de piste (une « way » OpenStreetMap).
 public struct Piste: Identifiable, Hashable, Sendable {
     public let id: Int
@@ -140,6 +148,8 @@ public struct ResortMap: Identifiable, Hashable, Sendable {
     public let lifts: [Lift]
     /// Courbes de niveau, pour le mode relief de la carte.
     public var contours: [ContourLine] = []
+    /// Ombrage du relief, pour le mode relief de la carte.
+    public var shading: [ShadingZone] = []
 
     public var pisteGroups: [PisteGroup] {
         var order: [String] = []
@@ -202,6 +212,11 @@ private struct ResortFile: Decodable {
         let p: [[Double]]
     }
 
+    struct ShadingFile: Decodable {
+        let s: Int
+        let r: [[[Double]]]
+    }
+
     let id: String
     let name: String
     let region: String
@@ -211,6 +226,7 @@ private struct ResortFile: Decodable {
     let pistes: [PisteFile]
     let lifts: [LiftFile]
     let contours: [ContourFile]?
+    let shading: [ShadingFile]?
 
     var resort: ResortMap {
         ResortMap(
@@ -229,6 +245,9 @@ private struct ResortFile: Decodable {
             },
             contours: (contours ?? []).filter { $0.p.count >= 2 }.map {
                 ContourLine(elevation: $0.e, isMajor: $0.major, path: $0.p.map(Coordinate.init(pair:)))
+            },
+            shading: (shading ?? []).map {
+                ShadingZone(level: $0.s, rings: $0.r.map { $0.map(Coordinate.init(pair:)) })
             }
         )
     }

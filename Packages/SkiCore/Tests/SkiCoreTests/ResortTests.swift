@@ -84,6 +84,16 @@ final class ContourTests: XCTestCase {
         }
     }
 
+    func testBromontHasTerrainShading() throws {
+        let bromont = try XCTUnwrap(ResortCatalog.all.first)
+        XCTAssertGreaterThan(bromont.shading.count, 100)
+        XCTAssertEqual(Set(bromont.shading.map(\.level)), [1, 2, 3, 4])
+        for zone in bromont.shading {
+            XCTAssertFalse(zone.rings.isEmpty)
+            XCTAssertTrue(zone.rings.allSatisfy { $0.count >= 4 })
+        }
+    }
+
     /// Les pistes descendent : leur sommet est plus haut que leur bas, et les courbes
     /// (altitudes SRTM) doivent le confirmer à peu près — vérifie qu'on n'a pas inversé lat/lon.
     func testContoursAgreeWithTheLifts() throws {
