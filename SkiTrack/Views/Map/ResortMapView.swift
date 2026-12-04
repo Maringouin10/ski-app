@@ -57,7 +57,18 @@ private struct PisteLine: Identifiable {
     let coordinates: [CLLocationCoordinate2D]
 
     var lineColor: Color { isClosed ? .gray : level.color }
-    var casingColor: Color { isClosed ? .white.opacity(0.6) : level.casing }
+
+    /// Sur le satellite : liseré blanc. Sur le fond blanc du mode relief, un liseré blanc
+    /// serait invisible : on met un liseré sombre pour que les pistes ressortent.
+    func casingColor(relief: Bool) -> Color {
+        if isClosed { return relief ? .gray.opacity(0.5) : .white.opacity(0.6) }
+        guard relief else { return level.casing }
+        switch level {
+        case .doubleBlack: return level.casing
+        case .black: return .white
+        default: return .black.opacity(0.35)
+        }
+    }
 }
 
 private struct LiftLine: Identifiable {
@@ -231,6 +242,7 @@ struct ResortMapView: View {
                     MapPolygon(zone.polygon)
                         .foregroundStyle(Color.black.opacity(0.09))
                         .stroke(.clear, lineWidth: 0)
+                        .mapOverlayLevel(level: .aboveLabels)
                 }
                 ForEach(scene.contours) { line in
                     MapPolyline(coordinates: line.coordinates)
@@ -238,6 +250,7 @@ struct ResortMapView: View {
                             Color(red: 0.50, green: 0.37, blue: 0.26).opacity(line.isMajor ? 0.9 : 0.55),
                             style: StrokeStyle(lineWidth: line.isMajor ? 1.3 : 0.7, lineCap: .round, lineJoin: .round)
                         )
+                        .mapOverlayLevel(level: .aboveLabels)
                 }
                 if showsContourLabels {
                     ForEach(scene.contourLabels) { label in
@@ -259,9 +272,10 @@ struct ResortMapView: View {
                 let highlighted = line.groupID == selectedKey
                 MapPolyline(coordinates: line.coordinates)
                     .stroke(
-                        highlighted ? Color.yellow : line.casingColor.opacity(dimOthers ? 0.35 : 0.9),
+                        highlighted ? Color.yellow : line.casingColor(relief: relief).opacity(dimOthers ? 0.35 : 0.9),
                         style: StrokeStyle(lineWidth: casingWidth + (highlighted ? 3 : 0), lineCap: .round, lineJoin: .round)
                     )
+                    .mapOverlayLevel(level: .aboveLabels)
             }
 
             // 2. Couleur de la piste.
@@ -277,6 +291,7 @@ struct ResortMapView: View {
                             dash: line.isClosed ? [2, 5] : (line.level == .freeride ? [6, 4] : [])
                         )
                     )
+                    .mapOverlayLevel(level: .aboveLabels)
             }
 
             // 3. Remontées : câble blanc sur liseré sombre.
@@ -285,8 +300,10 @@ struct ResortMapView: View {
                     let highlighted = lift.id == selectedLift
                     MapPolyline(coordinates: lift.coordinates)
                         .stroke(highlighted ? Color.yellow : .black.opacity(0.85), style: StrokeStyle(lineWidth: liftWidth + 1.6 + (highlighted ? 2 : 0), lineCap: .round))
+                        .mapOverlayLevel(level: .aboveLabels)
                     MapPolyline(coordinates: lift.coordinates)
                         .stroke(.white, style: StrokeStyle(lineWidth: liftWidth, lineCap: .butt, dash: [6, 4]))
+                        .mapOverlayLevel(level: .aboveLabels)
                 }
             }
 
