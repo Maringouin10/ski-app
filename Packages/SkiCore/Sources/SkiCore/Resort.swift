@@ -149,8 +149,13 @@ public struct ResortMap: Identifiable, Hashable, Sendable {
         }
     }
 
-    public var totalPisteLength: Double {
-        pistes.filter { !$0.isClosed }.reduce(0) { $0 + $1.length }
+    /// Pistes ouvertes et damées : sans les hors-piste ni les pistes fermées.
+    private var openPistes: [Piste] { pistes.filter { !$0.isClosed && $0.level != .freeride } }
+
+    public var totalPisteLength: Double { openPistes.reduce(0) { $0 + $1.length } }
+
+    public var openPisteCount: Int {
+        pisteGroups.filter { !$0.isClosed && $0.level != .freeride }.count
     }
 }
 

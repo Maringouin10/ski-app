@@ -216,7 +216,7 @@ struct ResortMapView: View {
                             .font(.caption.weight(.bold))
                             .foregroundStyle(.secondary)
                     }
-                    Text("\(resort.pisteGroups.count) pistes · \(resort.lifts.count) remontées · \(Format.kilometers(resort.totalPisteLength)) km")
+                    Text("\(resort.openPisteCount) pistes · \(resort.lifts.count) remontées · \(Format.kilometers(resort.totalPisteLength)) km")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

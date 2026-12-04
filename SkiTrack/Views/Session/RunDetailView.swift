@@ -4,6 +4,7 @@ import SwiftUI
 struct RunDetailView: View {
     let analysis: TrackAnalysis
     let run: RunSummary
+    var match: PisteMatch?
 
     var body: some View {
         let samples = analysis.chartSamples(from: run.startIndex, to: run.endIndex, maxCount: 200)
@@ -14,13 +15,40 @@ struct RunDetailView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Descente \(run.number)")
+                    Text(match?.title ?? "Descente \(run.number)")
                         .font(.largeTitle.weight(.bold))
-                    Text("\(run.startDate.formatted(date: .omitted, time: .shortened)) – \(run.endDate.formatted(date: .omitted, time: .shortened))")
+                    Text("Descente \(run.number) · \(run.startDate.formatted(date: .omitted, time: .shortened)) – \(run.endDate.formatted(date: .omitted, time: .shortened))")
                         .font(.headline)
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let match, match.segments.count > 1 {
+                    VStack(alignment: .leading, spacing: 0) {
+                        SectionHeader(title: "Pistes empruntées")
+                            .padding(.bottom, 8)
+                        ForEach(Array(match.segments.enumerated()), id: \.element.id) { index, segment in
+                            if index > 0 { Divider().overlay(Theme.cardBorder) }
+                            HStack(spacing: 10) {
+                                Text("\(index + 1)")
+                                    .font(.caption.weight(.bold))
+                                    .frame(width: 22, height: 22)
+                                    .background(Theme.cardRaised, in: Circle())
+                                LevelBadge(level: segment.level, size: 9)
+                                Text(segment.name)
+                                    .font(.headline)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text("\(Format.meters(segment.distance)) m · \(Format.meters(segment.verticalDrop)) m D-")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            .padding(.vertical, 9)
+                        }
+                    }
+                    .card()
+                }
 
                 LazyVGrid(columns: statColumns, spacing: 12) {
                     StatTile(title: "Vitesse max", value: Format.speed(run.maxSpeed, decimals: 1), unit: "km/h", symbol: "gauge.with.dots.needle.67percent", color: Theme.speed)

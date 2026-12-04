@@ -8,6 +8,8 @@ struct SessionDetailView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @State private var analysis: TrackAnalysis?
+    /// Piste(s) reconnue(s) pour chaque descente, par numéro de descente.
+    @State private var matches: [Int: PisteMatch] = [:]
     @State private var confirmDelete = false
 
     var body: some View {
@@ -25,6 +27,9 @@ struct SessionDetailView: View {
                 }
                 if let analysis, !analysis.points.isEmpty {
                     charts(analysis)
+                    if !matches.isEmpty {
+                        PisteHighlights(statistics: PisteStatistics(matches: Array(matches.values)))
+                    }
                     runsList(analysis)
                 } else if analysis == nil {
                     ProgressView().padding()
@@ -62,9 +67,17 @@ struct SessionDetailView: View {
         }
         .task(id: session.trackData.count) {
             let data = session.trackData
-            analysis = await Task.detached(priority: .userInitiated) {
-                TrackAnalyzer.analyze(TrackCoding.decode(data))
+            let result = await Task.detached(priority: .userInitiated) { () -> (TrackAnalysis, [Int: PisteMatch]) in
+                let analysis = TrackAnalyzer.analyze(TrackCoding.decode(data))
+                // Quelle piste ? On compare la trace avec celles de la station où l'on a skié.
+                guard !analysis.points.isEmpty else { return (analysis, [:]) }
+                let middle = analysis.points[analysis.points.count / 2]
+                guard let resort = ResortCatalog.resort(near: Coordinate(latitude: middle.latitude, longitude: middle.longitude))
+                else { return (analysis, [:]) }
+                return (analysis, PisteMatcher(resort: resort).matches(for: analysis))
             }.value
+            analysis = result.0
+            matches = result.1
         }
     }
 
@@ -149,9 +162,9 @@ struct SessionDetailView: View {
             SectionHeader(title: "Descentes", trailing: "\(analysis.runCount)")
             ForEach(analysis.runs) { run in
                 NavigationLink {
-                    RunDetailView(analysis: analysis, run: run)
+                    RunDetailView(analysis: analysis, run: run, match: matches[run.number])
                 } label: {
-                    RunRow(run: run, isFastest: run.number == fastest)
+                    RunRow(run: run, match: matches[run.number], isFastest: run.number == fastest)
                 }
                 .buttonStyle(.plain)
             }
@@ -176,6 +189,7 @@ struct SessionDetailView: View {
 
 struct RunRow: View {
     let run: RunSummary
+    var match: PisteMatch?
     var isFastest = false
 
     var body: some View {
@@ -186,19 +200,29 @@ struct RunRow: View {
                 .frame(width: 38, height: 38)
                 .background(Theme.accentGradient, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
-                    Text(run.startDate.formatted(date: .omitted, time: .shortened))
-                        .font(.subheadline.weight(.semibold))
-                    Text("· \(Format.duration(run.duration))")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    if let match {
+                        // Une pastille par piste empruntée, dans l'ordre.
+                        HStack(spacing: -4) {
+                            ForEach(match.segments) { LevelBadge(level: $0.level, size: 8) }
+                        }
+                        Text(match.title)
+                            .font(.subheadline.weight(.bold))
+                            .lineLimit(2)
+                    } else {
+                        Text("Descente \(run.number)")
+                            .font(.subheadline.weight(.bold))
+                    }
                     if isFastest {
                         Image(systemName: "bolt.fill")
                             .font(.caption)
                             .foregroundStyle(Theme.speed)
                     }
                 }
+                Text("\(run.startDate.formatted(date: .omitted, time: .shortened)) · \(Format.duration(run.duration))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 HStack(spacing: 12) {
                     InlineStat(value: Format.speed(run.maxSpeed, decimals: 1), unit: "km/h", symbol: "gauge.with.dots.needle.67percent", color: Theme.speed)
                     InlineStat(value: Format.meters(run.verticalDrop), unit: "m", symbol: "arrow.down.right", color: Theme.vertical)
@@ -211,5 +235,100 @@ struct RunRow: View {
                 .foregroundStyle(.tertiary)
         }
         .card(padding: 12)
+    }
+}
+
+/// Faits marquants par piste : la plus descendue, la plus rapide, le plus gros dénivelé.
+struct PisteHighlights: View {
+    let statistics: PisteStatistics
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Tes pistes", trailing: "\(statistics.pistes.count) différente\(statistics.pistes.count > 1 ? "s" : "")")
+
+            VStack(spacing: 0) {
+                if let top = statistics.mostDescended {
+                    row(
+                        title: "Piste la plus descendue", stat: top, symbol: "arrow.triangle.2.circlepath", color: Theme.ice,
+                        value: "\(top.runs) fois", detail: "\(Format.meters(top.verticalDrop)) m de dénivelé"
+                    )
+                }
+                if let fastest = statistics.fastest {
+                    divider
+                    row(
+                        title: "Piste la plus rapide", stat: fastest, symbol: "gauge.with.dots.needle.67percent", color: Theme.speed,
+                        value: "\(Format.speed(fastest.maxSpeed, decimals: 1)) km/h", detail: "vitesse max"
+                    )
+                }
+                if let drop = statistics.biggestDrop {
+                    divider
+                    row(
+                        title: "Plus gros dénivelé", stat: drop, symbol: "arrow.down.right", color: Theme.vertical,
+                        value: "\(Format.meters(drop.verticalDrop)) m", detail: "\(Format.kilometers(drop.distance)) km skiés"
+                    )
+                }
+            }
+            .card(padding: 4)
+
+            if statistics.pistes.count > 1 {
+                VStack(spacing: 0) {
+                    ForEach(Array(statistics.pistes.enumerated()), id: \.element.id) { index, stat in
+                        if index > 0 { divider }
+                        HStack(spacing: 10) {
+                            LevelBadge(level: stat.level, size: 9)
+                            Text(stat.name)
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                            Spacer()
+                            Text("\(stat.runs)×")
+                                .font(.subheadline.weight(.bold))
+                                .monospacedDigit()
+                            Text("\(Format.meters(stat.verticalDrop)) m")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                                .frame(width: 64, alignment: .trailing)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                    }
+                }
+                .card(padding: 4)
+            }
+        }
+    }
+
+    private var divider: some View {
+        Divider().overlay(Theme.cardBorder).padding(.horizontal, 12)
+    }
+
+    private func row(title: String, stat: PisteStat, symbol: String, color: Color, value: String, detail: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(color)
+                .frame(width: 34, height: 34)
+                .background(color.opacity(0.16), in: Circle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    LevelBadge(level: stat.level, size: 9)
+                    Text(stat.name)
+                        .font(.headline)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(value)
+                    .font(.headline.monospacedDigit())
+                Text(detail)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
     }
 }
