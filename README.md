@@ -10,6 +10,7 @@ Cette première version se concentre sur **le suivi des séances** : nombre de d
   - Phase en cours détectée automatiquement : en descente / remontée / à l'arrêt.
   - **Live Activity** : stats sur l'écran verrouillé et dans la Dynamic Island.
   - Sauvegarde automatique toutes les 30 s : si l'app est fermée en pleine journée, la séance est récupérée au prochain lancement.
+- **App Apple Watch** (`SkiTrackWatch`) : autonome, elle marche sans l'iPhone. Elle lance une séance « Ski alpin » dans Santé (GPS, baromètre, cardio, calories) et affiche en direct la vitesse, le nombre de descentes, la vitesse max, le dénivelé, la distance, l'altitude et le cardio, sur trois pages (vitesse, statistiques, commandes pause/terminer). Un petit tap au poignet signale chaque nouvelle descente. À la fin, la séance est enregistrée dans Santé avec son parcours ; l'iPhone l'importe et la fusionne avec sa propre trace.
 - **Import Apple Watch** (via Apple Santé) : les séances « Ski » / « Snowboard » de l'app Exercice sont importées avec leur parcours GPS, le cardio et les calories.
 - **Fusion iPhone + Watch** : si les deux ont enregistré la même sortie, une seule séance est gardée. La trace de l'iPhone sert de base, les points de la Watch bouchent les trous (perte de GPS), et la Watch apporte cardio et calories.
 - **Export vers Santé** des séances enregistrées sur l'iPhone (avec le parcours).
@@ -27,6 +28,8 @@ SkiTrack/                   L'app iOS (SwiftUI, SwiftData, HealthKit, MapKit, Ch
   Services/                 GPS, Santé, Live Activity, enregistrement
   Views/                    Écrans
 SkiTrackWidgets/            Extension Live Activity / Dynamic Island
+SkiTrackWatch/              App Apple Watch (watchOS 10)
+SharedSensors/              GPS et baromètre, partagés entre l'iPhone et la montre
 Shared/                     Code commun à l'app et à l'extension
 Tools/build_resort.py       Fabrique les données d'une station à partir d'OpenStreetMap
 Tools/build_terrain.py      Ajoute le relief : courbes de niveau et ombrage (LiDAR)
@@ -62,8 +65,8 @@ Prérequis : Xcode 15 ou plus récent, un iPhone sous iOS 17+.
    ```bash
    open SkiTrack.xcodeproj
    ```
-4. Dans Xcode, cible **SkiTrack** puis **SkiTrackWidgets** → *Signing & Capabilities* : choisis ton équipe (un compte Apple gratuit suffit pour tester sur ton iPhone). Si l'identifiant `com.maringouin10.SkiTrack` est déjà pris, change-le dans `project.yml`.
-5. Branche ton iPhone et lance (⌘R).
+4. Dans Xcode, cibles **SkiTrack**, **SkiTrackWidgets** puis **SkiTrackWatch** → *Signing & Capabilities* : choisis ton équipe (un compte Apple gratuit suffit pour tester sur ton iPhone). Si l'identifiant `com.maringouin10.SkiTrack` est déjà pris, change-le dans `project.yml`.
+5. Branche ton iPhone et lance (⌘R). L'app de la montre s'installe avec celle de l'iPhone (sur la montre jumelée) ; pour la tester seule, choisis le schéma **SkiTrackWatch** et ta montre comme destination.
 
 > Le GPS, le baromètre, Apple Santé et la Live Activity ne fonctionnent vraiment que sur un iPhone physique. Dans le simulateur, *Features → Location → Freeway Drive* permet de simuler un déplacement (mais pas le dénivelé).
 

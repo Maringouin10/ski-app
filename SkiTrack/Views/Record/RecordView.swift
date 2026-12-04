@@ -140,7 +140,7 @@ private struct IdleView: View {
     private var tips: some View {
         VStack(alignment: .leading, spacing: 12) {
             tip("lock.iphone", "Tu peux verrouiller ton iPhone : le suivi continue et s'affiche sur l'écran verrouillé.")
-            tip("applewatch", "Tu skies avec l'Apple Watch ? Lance aussi une séance Ski sur la montre : elle sera fusionnée avec celle-ci.")
+            tip("applewatch", "Tu skies avec l'Apple Watch ? Lance aussi SkiTrack sur la montre (ou une séance Ski de l'app Exercice) : elle sera fusionnée avec celle-ci.")
         }
         .card()
     }

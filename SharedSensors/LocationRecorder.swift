@@ -1,7 +1,7 @@
 import CoreLocation
 import CoreMotion
 
-/// GPS + baromètre pendant l'enregistrement, y compris écran verrouillé.
+/// GPS + baromètre pendant l'enregistrement, y compris écran verrouillé (iPhone et Apple Watch).
 @MainActor
 final class LocationRecorder: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
@@ -33,7 +33,9 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
         // « Lorsque l'app est active », démarrée au premier plan (iOS 17).
         backgroundSession = CLBackgroundActivitySession()
         manager.allowsBackgroundLocationUpdates = true
+        #if os(iOS)
         manager.showsBackgroundLocationIndicator = true
+        #endif
         manager.startUpdatingLocation()
 
         if CMAltimeter.isAbsoluteAltitudeAvailable() {
