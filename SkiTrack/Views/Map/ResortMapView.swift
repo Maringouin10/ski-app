@@ -132,6 +132,11 @@ struct ResortMapView: View {
         return Map(position: $position) {
             // 0. Relief : ombrage, puis courbes de niveau (fines, les « maîtresses » plus marquées).
             if relief {
+                // Aplat blanc opaque : cache le vert des parcs et forêts du fond de carte
+                // (qui masquait les pistes vertes). Le relief reste visible grâce à l'ombrage.
+                MapPolygon(coordinates: whiteCanvas(around: resort.center))
+                    .foregroundStyle(Color.white)
+                    .stroke(.clear, lineWidth: 0)
                 ForEach(shadingPolygons) { zone in
                     MapPolygon(zone.polygon)
                         .foregroundStyle(Color.black.opacity(0.07))
@@ -247,6 +252,17 @@ struct ResortMapView: View {
         .onMapCameraChange(frequency: .onEnd) { context in
             cameraDistance = context.camera.distance
         }
+    }
+
+    /// Grand rectangle (~40 × 55 km) qui recouvre tout ce qu'on peut voir autour de la station.
+    private func whiteCanvas(around center: Coordinate) -> [CLLocationCoordinate2D] {
+        let dLat = 0.25, dLon = 0.35
+        return [
+            CLLocationCoordinate2D(latitude: center.latitude - dLat, longitude: center.longitude - dLon),
+            CLLocationCoordinate2D(latitude: center.latitude - dLat, longitude: center.longitude + dLon),
+            CLLocationCoordinate2D(latitude: center.latitude + dLat, longitude: center.longitude + dLon),
+            CLLocationCoordinate2D(latitude: center.latitude + dLat, longitude: center.longitude - dLon),
+        ]
     }
 
     private static func makePolygons(for resort: ResortMap) -> [ShadingPolygon] {
