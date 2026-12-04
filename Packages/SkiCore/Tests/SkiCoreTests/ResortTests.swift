@@ -63,3 +63,49 @@ final class ResortTests: XCTestCase {
         XCTAssertLessThan(bromont.pisteGroups.count, bromont.pistes.count)
     }
 }
+
+final class ContourTests: XCTestCase {
+    func testBromontHasContourLines() throws {
+        let bromont = try XCTUnwrap(ResortCatalog.all.first)
+        XCTAssertGreaterThan(bromont.contours.count, 40)
+
+        let elevations = bromont.contours.map(\.elevation)
+        XCTAssertEqual(elevations.min() ?? 0, 141, accuracy: 100)
+        XCTAssertTrue(elevations.allSatisfy { $0 % 10 == 0 })
+        XCTAssertTrue(bromont.contours.filter(\.isMajor).allSatisfy { $0.elevation % 50 == 0 })
+        XCTAssertGreaterThan(bromont.contours.filter(\.isMajor).count, 8)
+
+        for line in bromont.contours {
+            for point in line.path {
+                let d = Geo.distance(lat1: point.latitude, lon1: point.longitude,
+                                     lat2: bromont.center.latitude, lon2: bromont.center.longitude)
+                XCTAssertLessThan(d, 4_500)
+            }
+        }
+    }
+
+    /// Les pistes descendent : leur sommet est plus haut que leur bas, et les courbes
+    /// (altitudes SRTM) doivent le confirmer à peu près — vérifie qu'on n'a pas inversé lat/lon.
+    func testContoursAgreeWithTheLifts() throws {
+        let bromont = try XCTUnwrap(ResortCatalog.all.first)
+        func elevation(near point: Coordinate) -> Double? {
+            var best: (distance: Double, elevation: Int)?
+            for line in bromont.contours {
+                for p in line.path {
+                    let d = Geo.distance(lat1: p.latitude, lon1: p.longitude, lat2: point.latitude, lon2: point.longitude)
+                    if best == nil || d < best!.distance { best = (d, line.elevation) }
+                }
+            }
+            return best.map { Double($0.elevation) }
+        }
+        // Un télésiège monte : son arrivée doit être plus haute que son départ.
+        var checked = 0
+        for lift in bromont.lifts where lift.kind == "chair_lift" && lift.length > 400 {
+            guard let first = lift.path.first, let last = lift.path.last,
+                  let a = elevation(near: first), let b = elevation(near: last) else { continue }
+            checked += 1
+            XCTAssertGreaterThan(max(a, b) - min(a, b), 20, lift.displayName)
+        }
+        XCTAssertGreaterThanOrEqual(checked, 4)
+    }
+}

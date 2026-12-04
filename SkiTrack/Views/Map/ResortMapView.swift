@@ -23,6 +23,26 @@ extension Level {
     }
 }
 
+/// Fond de carte : image satellite, ou fond clair avec courbes de niveau.
+enum MapMode: String, CaseIterable {
+    case satellite
+    case relief
+
+    var label: String {
+        switch self {
+        case .satellite: "Satellite"
+        case .relief: "Relief"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .satellite: "globe.americas.fill"
+        case .relief: "mountain.2.fill"
+        }
+    }
+}
+
 private enum MapItem: Hashable {
     case piste(String)
     case lift(Int)
@@ -38,11 +58,27 @@ struct ResortMapView: View {
     @State private var hiddenLevels: Set<Level> = [.freeride]
     @State private var showLifts = true
     @State private var selection: MapItem?
+    @AppStorage("resortMapMode") private var mode = MapMode.satellite
 
     private var resort: ResortMap? { resorts.first { $0.id == resortID } }
 
     /// En dessous de cette distance de caméra (m), les noms s'affichent.
     private let labelDistance = 3200.0
+    /// Au-delà, on masque les repères des pistes (la carte serait un tas de pastilles).
+    private let markerDistance = 4800.0
+    /// En dessous, on ajoute les courbes de niveau intermédiaires et leur altitude.
+    private let detailedContourDistance = 3800.0
+    private let contourLabelDistance = 2200.0
+
+    /// 0 = tout dézoomé, 1 = très près : sert à épaissir les traits progressivement.
+    private var zoom: Double {
+        let far = 6500.0, near = 700.0
+        return min(1, max(0, (far - cameraDistance) / (far - near)))
+    }
+
+    private var pisteWidth: Double { 1.3 + 3.2 * zoom }
+    private var casingWidth: Double { pisteWidth + 1.2 + 1.2 * zoom }
+    private var liftWidth: Double { 1.2 + 1.3 * zoom }
 
     var body: some View {
         ZStack {
@@ -55,10 +91,18 @@ struct ResortMapView: View {
             }
         }
         .background(Theme.background)
-        .onAppear { if let resort { position = initialCamera(for: resort) } }
+        .onAppear {
+            if let resort {
+                position = initialCamera(for: resort)
+                cameraDistance = resort.cameraDistance
+            }
+        }
         .onChange(of: resortID) {
             selection = nil
-            if let resort { withAnimation(.easeInOut(duration: 1.2)) { position = initialCamera(for: resort) } }
+            if let resort {
+                cameraDistance = resort.cameraDistance
+                withAnimation(.easeInOut(duration: 1.2)) { position = initialCamera(for: resort) }
+            }
         }
     }
 
@@ -69,16 +113,47 @@ struct ResortMapView: View {
         let selectedKey: String? = if case .piste(let key) = selection { key } else { nil }
         let selectedLift: Int? = if case .lift(let id) = selection { id } else { nil }
         let dimOthers = selection != nil
+        let relief = mode == .relief
+        let showDetailedContours = cameraDistance < detailedContourDistance
+        let showContourLabels = cameraDistance < contourLabelDistance
+        let style: MapStyle = relief
+            ? .standard(elevation: .realistic, emphasis: .muted, pointsOfInterest: .excludingAll)
+            : .hybrid(elevation: .realistic, pointsOfInterest: .excludingAll)
 
         return Map(position: $position) {
-            // 1. Liserés (dessous), pour que les pistes ressortent sur le satellite.
+            // 0. Courbes de niveau (mode relief) : fines, les « maîtresses » plus marquées.
+            if relief {
+                ForEach(Array(resort.contours.enumerated()), id: \.offset) { _, line in
+                    if line.isMajor || showDetailedContours {
+                        MapPolyline(coordinates: line.path.map(\.coordinate))
+                            .stroke(
+                                Color(red: 0.55, green: 0.42, blue: 0.30).opacity(line.isMajor ? 0.85 : 0.5),
+                                style: StrokeStyle(lineWidth: line.isMajor ? 1.3 : 0.7, lineCap: .round, lineJoin: .round)
+                            )
+                    }
+                }
+                if showContourLabels {
+                    ForEach(Array(resort.contours.filter(\.isMajor).enumerated()), id: \.offset) { _, line in
+                        Annotation("", coordinate: line.midpoint.coordinate, anchor: .center) {
+                            Text("\(line.elevation) m")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(Color(red: 0.45, green: 0.33, blue: 0.22))
+                                .padding(.horizontal, 3)
+                                .background(.white.opacity(0.8), in: Capsule())
+                                .allowsHitTesting(false)
+                        }
+                    }
+                }
+            }
+
+            // 1. Liserés (dessous), pour que les pistes ressortent du fond.
             ForEach(groups) { group in
                 let highlighted = group.id == selectedKey
                 ForEach(group.pistes) { piste in
                     MapPolyline(coordinates: piste.path.map(\.coordinate))
                         .stroke(
-                            highlighted ? Color.yellow : group.casingColor.opacity(dimOthers ? 0.35 : 0.95),
-                            style: StrokeStyle(lineWidth: highlighted ? 10 : 7, lineCap: .round, lineJoin: .round)
+                            highlighted ? Color.yellow : group.casingColor.opacity(dimOthers ? 0.35 : 0.9),
+                            style: StrokeStyle(lineWidth: casingWidth + (highlighted ? 3 : 0), lineCap: .round, lineJoin: .round)
                         )
                 }
             }
@@ -91,7 +166,7 @@ struct ResortMapView: View {
                         .stroke(
                             group.lineColor.opacity(dimOthers && !highlighted ? 0.45 : 1),
                             style: StrokeStyle(
-                                lineWidth: highlighted ? 6 : 4,
+                                lineWidth: pisteWidth + (highlighted ? 2 : 0),
                                 lineCap: .round,
                                 lineJoin: .round,
                                 dash: group.isClosed ? [2, 5] : (group.level == .freeride ? [6, 4] : [])
@@ -105,26 +180,29 @@ struct ResortMapView: View {
                 ForEach(resort.lifts) { lift in
                     let highlighted = lift.id == selectedLift
                     MapPolyline(coordinates: lift.path.map(\.coordinate))
-                        .stroke(highlighted ? Color.yellow : .black.opacity(0.85), style: StrokeStyle(lineWidth: highlighted ? 7 : 5, lineCap: .round))
+                        .stroke(highlighted ? Color.yellow : .black.opacity(0.85), style: StrokeStyle(lineWidth: liftWidth + 1.6 + (highlighted ? 2 : 0), lineCap: .round))
                     MapPolyline(coordinates: lift.path.map(\.coordinate))
-                        .stroke(.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .butt, dash: [7, 5]))
+                        .stroke(.white, style: StrokeStyle(lineWidth: liftWidth, lineCap: .butt, dash: [6, 4]))
                 }
             }
 
-            // 4. Repères touchables.
+            // 4. Repères touchables (pistes : seulement quand on est assez près).
             ForEach(groups) { group in
-                let piste = group.labelPiste
-                Annotation("", coordinate: piste.midpoint.coordinate, anchor: .center) {
-                    Button {
-                        selection = .piste(group.id)
-                    } label: {
-                        PisteMarker(
-                            group: group,
-                            showsName: cameraDistance < labelDistance || group.id == selectedKey,
-                            isSelected: group.id == selectedKey
-                        )
+                if cameraDistance < markerDistance || group.id == selectedKey {
+                    let piste = group.labelPiste
+                    Annotation("", coordinate: piste.midpoint.coordinate, anchor: .center) {
+                        Button {
+                            selection = .piste(group.id)
+                        } label: {
+                            PisteMarker(
+                                group: group,
+                                showsName: cameraDistance < labelDistance || group.id == selectedKey,
+                                isSelected: group.id == selectedKey,
+                                compact: cameraDistance >= labelDistance
+                            )
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
 
@@ -137,7 +215,8 @@ struct ResortMapView: View {
                             LiftMarker(
                                 lift: lift,
                                 showsName: cameraDistance < labelDistance || lift.id == selectedLift,
-                                isSelected: lift.id == selectedLift
+                                isSelected: lift.id == selectedLift,
+                                compact: cameraDistance >= labelDistance
                             )
                         }
                         .buttonStyle(.plain)
@@ -145,7 +224,9 @@ struct ResortMapView: View {
                 }
             }
         }
-        .mapStyle(.hybrid(elevation: .realistic, pointsOfInterest: .excludingAll))
+        .mapStyle(style)
+        // Le fond « blanc » doit rester clair même si l'app est en thème sombre.
+        .environment(\.colorScheme, relief ? .light : .dark)
         .mapControls {
             MapCompass()
             MapPitchToggle()
@@ -190,6 +271,7 @@ struct ResortMapView: View {
     /// Choix de la montagne + chiffres clés.
     private func header(of resort: ResortMap) -> some View {
         HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 8) {
             Menu {
                 ForEach(resorts) { item in
                     Button {
@@ -225,8 +307,33 @@ struct ResortMapView: View {
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
             .buttonStyle(.plain)
+
+            modePicker
+            }
             Spacer()
         }
+    }
+
+    /// Satellite ou fond clair avec courbes de niveau (la carte reste en 3D dans les deux cas).
+    private var modePicker: some View {
+        HStack(spacing: 2) {
+            ForEach(MapMode.allCases, id: \.self) { item in
+                Button {
+                    withAnimation(.snappy) { mode = item }
+                } label: {
+                    Label(item.label, systemImage: item.symbol)
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(mode == item ? Theme.ice.opacity(0.9) : .clear, in: Capsule())
+                        .foregroundStyle(mode == item ? Color.black : .primary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(mode == item ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(.ultraThinMaterial, in: Capsule())
     }
 
     /// Légende qui sert aussi de filtre : un toucher affiche ou masque une couleur.
@@ -310,13 +417,15 @@ private struct PisteMarker: View {
     let group: PisteGroup
     let showsName: Bool
     let isSelected: Bool
+    /// Pastille réduite quand on est assez loin.
+    var compact = false
 
     var body: some View {
         VStack(spacing: 3) {
             Image(systemName: group.level.symbol)
-                .font(.system(size: isSelected ? 13 : 9, weight: .bold))
+                .font(.system(size: isSelected ? 13 : (compact ? 7 : 9), weight: .bold))
                 .foregroundStyle(group.level == .black || group.level == .doubleBlack ? .white : group.lineColor)
-                .padding(isSelected ? 6 : 4)
+                .padding(isSelected ? 6 : (compact ? 3 : 4))
                 .background(group.level == .black || group.level == .doubleBlack ? Color.black : .white, in: Circle())
                 .overlay(Circle().strokeBorder(isSelected ? Color.yellow : group.casingColor, lineWidth: isSelected ? 2 : 1.5))
             if showsName {
@@ -339,13 +448,14 @@ private struct LiftMarker: View {
     let lift: Lift
     let showsName: Bool
     let isSelected: Bool
+    var compact = false
 
     var body: some View {
         VStack(spacing: 3) {
             Image(systemName: "cablecar.fill")
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: compact ? 8 : 11, weight: .bold))
                 .foregroundStyle(.white)
-                .padding(5)
+                .padding(compact ? 3.5 : 5)
                 .background(isSelected ? Color.orange : Color(white: 0.15), in: Circle())
                 .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
             if showsName {

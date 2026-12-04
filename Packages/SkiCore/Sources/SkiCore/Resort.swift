@@ -51,6 +51,16 @@ public enum Level: String, Sendable, CaseIterable, Hashable {
     }
 }
 
+/// Courbe de niveau (relief).
+public struct ContourLine: Hashable, Sendable {
+    /// Altitude en mètres.
+    public let elevation: Int
+    /// Courbe maîtresse (tous les 50 m), affichée plus marquée et de loin.
+    public let isMajor: Bool
+    public let path: [Coordinate]
+    public var midpoint: Coordinate { path[path.count / 2] }
+}
+
 /// Un segment de piste (une « way » OpenStreetMap).
 public struct Piste: Identifiable, Hashable, Sendable {
     public let id: Int
@@ -128,6 +138,8 @@ public struct ResortMap: Identifiable, Hashable, Sendable {
     public let attribution: String
     public let pistes: [Piste]
     public let lifts: [Lift]
+    /// Courbes de niveau, pour le mode relief de la carte.
+    public var contours: [ContourLine] = []
 
     public var pisteGroups: [PisteGroup] {
         var order: [String] = []
@@ -184,6 +196,12 @@ private struct ResortFile: Decodable {
         let p: [[Double]]
     }
 
+    struct ContourFile: Decodable {
+        let e: Int
+        let major: Bool
+        let p: [[Double]]
+    }
+
     let id: String
     let name: String
     let region: String
@@ -192,6 +210,7 @@ private struct ResortFile: Decodable {
     let attribution: String
     let pistes: [PisteFile]
     let lifts: [LiftFile]
+    let contours: [ContourFile]?
 
     var resort: ResortMap {
         ResortMap(
@@ -207,6 +226,9 @@ private struct ResortFile: Decodable {
             },
             lifts: lifts.filter { $0.p.count >= 2 }.map {
                 Lift(id: $0.id, name: $0.name, kind: $0.kind, path: $0.p.map(Coordinate.init(pair:)))
+            },
+            contours: (contours ?? []).filter { $0.p.count >= 2 }.map {
+                ContourLine(elevation: $0.e, isMajor: $0.major, path: $0.p.map(Coordinate.init(pair:)))
             }
         )
     }
