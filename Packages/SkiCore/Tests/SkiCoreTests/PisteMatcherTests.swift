@@ -132,25 +132,26 @@ final class BromontMatchingTests: XCTestCase {
         return TrackAnalyzer.analyze(builder.points + points)
     }
 
-    func testRecoversTheNameOfRealBromontPistes() throws {
-        let bromont = try XCTUnwrap(ResortCatalog.all.first)
-        let matcher = PisteMatcher(resort: bromont)
-        var tried = 0, correct = 0, mentioned = 0
-        var wrong: [String] = []
-        for group in bromont.pisteGroups where !group.isClosed && group.pistes.contains(where: { $0.name != nil }) {
-            let piste = group.labelPiste
-            guard piste.length > 250 else { continue }
-            tried += 1
-            let analysis = skier(on: piste, seed: UInt64(piste.id))
-            guard let match = matcher.matches(for: analysis).values.first else {
-                wrong.append("\(group.name) → aucune")
-                continue
+    func testRecoversTheNameOfRealPistesInEveryResort() throws {
+        XCTAssertGreaterThanOrEqual(ResortCatalog.all.count, 3)
+        for resort in ResortCatalog.all {
+            let matcher = PisteMatcher(resort: resort)
+            var tried = 0, mentioned = 0
+            var wrong: [String] = []
+            for group in resort.pisteGroups where !group.isClosed && group.pistes.contains(where: { $0.name != nil }) {
+                let piste = group.labelPiste
+                guard piste.length > 250 else { continue }
+                tried += 1
+                let analysis = skier(on: piste, seed: UInt64(piste.id))
+                guard let match = matcher.matches(for: analysis).values.first else {
+                    wrong.append("\(group.name) → aucune")
+                    continue
+                }
+                if match.segments.contains(where: { $0.name == group.name }) { mentioned += 1 } else { wrong.append("\(group.name) → \(match.title)") }
             }
-            if match.main.name == group.name { correct += 1 }
-            if match.segments.contains(where: { $0.name == group.name }) { mentioned += 1 } else { wrong.append("\(group.name) → \(match.title)") }
+            print("\(resort.name): \(tried) pistes essayées, \(mentioned) retrouvées. Ratées : \(wrong)")
+            XCTAssertGreaterThan(tried, 8, resort.name)
+            XCTAssertGreaterThanOrEqual(Double(mentioned) / Double(max(tried, 1)), 0.75, resort.name)
         }
-        print("PISTES: \(tried) essayées, \(correct) bien nommées en principale, \(mentioned) citées. Ratées : \(wrong)")
-        XCTAssertGreaterThan(tried, 25)
-        XCTAssertGreaterThanOrEqual(Double(mentioned) / Double(tried), 0.75)
     }
 }

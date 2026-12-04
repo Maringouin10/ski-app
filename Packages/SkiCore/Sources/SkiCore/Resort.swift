@@ -302,7 +302,8 @@ private struct TerrainFile: Decodable {
 }
 
 public enum ResortCatalog {
-    private static let ids = ["bromont"]
+    /// Une station = un fichier `<id>.json` (+ `<id>-terrain.json`) dans Resources.
+    private static let ids = ["bromont", "orford", "stbruno"]
 
     /// Stations sans leur relief : se charge en quelques millisecondes.
     /// Suffit pour reconnaître les pistes d'une séance.

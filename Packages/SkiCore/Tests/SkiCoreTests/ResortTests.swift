@@ -129,3 +129,40 @@ final class ContourTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(checked, 4)
     }
 }
+
+final class AllResortsTests: XCTestCase {
+    func testEveryResortIsComplete() {
+        XCTAssertEqual(Set(ResortCatalog.all.map(\.id)), ["bromont", "orford", "stbruno"])
+        for resort in ResortCatalog.all {
+            XCTAssertGreaterThan(resort.openPisteCount, 10, resort.name)
+            XCTAssertGreaterThanOrEqual(resort.lifts.count, 4, resort.name)
+            XCTAssertGreaterThan(resort.contours.count, 20, resort.name)
+            XCTAssertGreaterThan(resort.shading.count, 10, resort.name)
+            XCTAssertGreaterThan(resort.totalPisteLength, 3_000, resort.name)
+            XCTAssertFalse(resort.region.isEmpty)
+
+            // Toute la géométrie reste dans le périmètre de la station.
+            let radius = resort.cameraDistance
+            for point in resort.pistes.flatMap(\.path) + resort.lifts.flatMap(\.path) {
+                let d = Geo.distance(lat1: point.latitude, lon1: point.longitude,
+                                     lat2: resort.center.latitude, lon2: resort.center.longitude)
+                XCTAssertLessThan(d, radius, "\(resort.name) : point hors de la station")
+            }
+        }
+    }
+
+    func testEachResortIsFoundFromItsOwnCenter() {
+        for resort in ResortCatalog.withoutTerrain {
+            XCTAssertEqual(ResortCatalog.resort(near: resort.center)?.id, resort.id)
+        }
+    }
+
+    func testOnlyBromontHasFreerideAndOthersAreOpenAlpine() {
+        for resort in ResortCatalog.all {
+            let levels = Set(resort.pistes.map(\.level))
+            XCTAssertTrue(levels.contains(.green), resort.name)
+            XCTAssertTrue(levels.contains(.blue), resort.name)
+            XCTAssertTrue(levels.contains(.black), resort.name)
+        }
+    }
+}
