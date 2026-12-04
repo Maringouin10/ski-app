@@ -19,7 +19,11 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
         manager.activityType = .fitness
         manager.desiredAccuracy = kCLLocationAccuracyBest
         manager.distanceFilter = kCLDistanceFilterNone
+        #if os(iOS)
+        // Indisponible sur watchOS : la séance d'entraînement (HKWorkoutSession) garde déjà
+        // les mises à jour de position actives.
         manager.pausesLocationUpdatesAutomatically = false
+        #endif
     }
 
     var authorizationStatus: CLAuthorizationStatus { manager.authorizationStatus }
